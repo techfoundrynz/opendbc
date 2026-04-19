@@ -62,6 +62,9 @@ class CarStateExt:
 
       active = self.brake_hold.update_state(ret, self.acc_decelerating, self.acc_accelerating,
                                              das_3_counter, acc_decel)
-      ret_sp.brakeHoldActive = active
+      ret.brakeHoldActive = active
+      if active:
+        ret.cruiseState.enabled = True
+        ret.cruiseState.standstill = True
     else:
-      ret_sp.brakeHoldActive = False
+      ret.brakeHoldActive = False

@@ -52,6 +52,7 @@ class BrakeHold:
     self.active = False
     self.brake_hold_decel = DEFAULT_BRAKE_HOLD_DECEL
     self.last_das_3_counter = 0
+    self.last_sent_das_3_counter = -1
 
   def update_state(self, CS, acc_decelerating: bool, acc_accelerating: bool,
                    das_3_counter: int, das_3_acc_decel: float) -> bool:
@@ -90,29 +91,35 @@ class BrakeHold:
         self.active = False
         self.brake_hold_decel = DEFAULT_BRAKE_HOLD_DECEL
     else:
-      # Activation: ACC active, actively decelerating, at standstill, in Drive, no driver input.
-      # jvePilot uses this exact condition set (commit e1f2c0a, verified working on Jeep WK2).
-      if acc_active and acc_decelerating and standstill and in_drive and not driver_override:
+      # Activation: ACC active, not accelerating, at standstill, in Drive, no driver input.
+      # The strict decel requirement is removed since the PID can taper off request right at 0mph.
+      if acc_active and not acc_accelerating and standstill and in_drive and not driver_override:
         self.active = True
 
     return self.active
 
   def send(self, packer, frame: int) -> list[CanData]:
     """
-    Emit the DAS_3 brake hold message at 50 Hz while active.
+    Emit the DAS_3 brake hold message reactively on upstream counter increment.
     RAM has DAS_3 on bus 2, but we gate BRAKE_HOLD to JEEPS only so bus 0 is
     correct. The RAM_CARS check is defensive in case JEEPS is expanded later.
     """
     if not self.active:
       return []
-    if frame % BRAKE_HOLD_STEP != 0:
+
+    # Reactive transmission: only transmit our offset message immediately after
+    # receiving a new upstream DAS_3 message to perfectly interleave and prevent
+    # CAN collisions with the car's 50Hz DASM broadcasts.
+    if self.last_das_3_counter == self.last_sent_das_3_counter:
       return []
+
+    self.last_sent_das_3_counter = self.last_das_3_counter
 
     das_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
 
     # jvePilot sends DAS_3 with counter offset 2 from the last observed
-    # upstream DAS_3 counter. Emitting at half the incoming rate with an
-    # offset lets our messages ride alongside the DASM's without collision.
+    # upstream DAS_3 counter. Emitting immediately after the incoming message
+    # prevents our messages from colliding with DASM.
     # The car accepts whichever of the two consecutive counters arrives first.
     offset = 3 if self.CP_SP.flags & ChryslerFlagsSP.BRAKE_HOLD_OFFSET_3 else 2
     counter = (self.last_das_3_counter + offset) % 16
